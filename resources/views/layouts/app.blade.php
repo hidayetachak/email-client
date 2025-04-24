@@ -43,13 +43,7 @@
                             <a class="nav-link" href="{{ route('register') }}">Register</a>
                         </li>
                     @else
-                        @if(Auth::user()->emailAccounts()->exists())
-                            <li class="nav-item">
-                                <a class="nav-link" href="{{ route('emails.compose') }}">
-                                    <i class="fas fa-pen"></i> Compose
-                                </a>
-                            </li>
-                        @endif
+                        
                         <li class="nav-item dropdown">
                             <a class="nav-link dropdown-toggle" href="#" id="navbarDropdown" role="button" data-bs-toggle="dropdown">
                                 {{ Auth::user()->name }}

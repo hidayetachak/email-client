@@ -208,17 +208,45 @@ class EmailController extends Controller
 }
                 
     
+    // public function show(Email $email)
+    // {
+    //     $this->authorize('view', $email);
+        
+    //     if (!$email->is_read) {
+    //         $email->update(['is_read' => true]);
+    //     }
+        
+    //     return view('emails.show', compact('email'));
+    // }
     public function show(Email $email)
-    {
-        $this->authorize('view', $email);
-        
-        if (!$email->is_read) {
-            $email->update(['is_read' => true]);
-        }
-        
-        return view('emails.show', compact('email'));
+{
+    $this->authorize('view', $email);
+
+    if (!$email->is_read) {
+        $email->update(['is_read' => true]);
     }
 
+    $body = strip_tags($email->body);
+
+    $from = $subject = $messageBody = null;
+
+    // Extract only email from "From:" line
+    if (preg_match('/From:.*?([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/', $body, $matches)) {
+        $from = trim($matches[1]);
+    }
+
+    if (preg_match('/Subject:\s*(.*?)\s*Message Body:/s', $body, $matches)) {
+        $subject = trim($matches[1]);
+    }
+
+    if (preg_match('/Message Body:\s*(.*?)\s*--/s', $body, $matches)) {
+        $messageBody = trim($matches[1]);
+    }
+
+    return view('emails.show', compact('email', 'from', 'subject', 'messageBody'));
+}
+
+    
     public function compose()
     {
         $emailAccount = $this->getActiveEmailAccount();

@@ -45,7 +45,7 @@
                         </div>
                         <div class="d-flex justify-content-between align-items-center mt-1">
                             <div>
-                                <div class="fw-bold">{{ mb_decode_mimeheader($email->subject) ?: '(No Subject)' }}</div>
+                                <div class="fw-bold">{{ strip_tags(mb_decode_mimeheader($email->subject) ?: '(No Subject)') }} </div>
                                 <div class="text-truncate text-muted" style="max-width: 600px;">
                                     {{ strip_tags($email->body) }}
                                 </div>
