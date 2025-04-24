@@ -60,7 +60,11 @@
                 @endif
             </div>
             
-          
+            <!-- <div class="email-body mt-4 pb-4 border-bottom">
+                <div class="email-content">
+                    {!! $email->body !!}
+                </div>
+            </div> -->
             <div class="email-body mt-4 pb-4 border-bottom">
                 <div class="email-content">
                     <p>{{ $messageBody ?? '' }}</p>
