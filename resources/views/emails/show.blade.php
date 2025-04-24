@@ -67,7 +67,7 @@
             </div> -->
             <div class="email-body mt-4 pb-4 border-bottom">
                 <div class="email-content">
-                    <p>{{ $messageBody ?? 'No message body found.' }}</p>
+                    <p>{{ $messageBody ?? '' }}</p>
                 </div>
             </div>
 
