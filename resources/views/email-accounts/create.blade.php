@@ -33,7 +33,7 @@
                         
                         <div class="row mb-3">
                             <div class="col-md-8">
-                                <label for="imap_server" class="form-label">IMAP Server</label>
+                                <label for="imap_server" class="form-label">IMAP Server (mail.example.com)</label>
                                 <input type="text" class="form-control @error('imap_server') is-invalid @enderror" id="imap_server" name="imap_server" value="{{ old('imap_server') }}" required>
                                 @error('imap_server')
                                     <div class="invalid-feedback">{{ $message }}</div>
@@ -50,7 +50,7 @@
                         
                         <div class="row mb-3">
                             <div class="col-md-8">
-                                <label for="smtp_server" class="form-label">SMTP Server</label>
+                                <label for="smtp_server" class="form-label">SMTP Server (mail.example.com)</label>
                                 <input type="text" class="form-control @error('smtp_server') is-invalid @enderror" id="smtp_server" name="smtp_server" value="{{ old('smtp_server') }}" required>
                                 @error('smtp_server')
                                     <div class="invalid-feedback">{{ $message }}</div>
@@ -58,7 +58,7 @@
                             </div>
                             <div class="col-md-4">
                                 <label for="smtp_port" class="form-label">SMTP Port</label>
-                                <input type="number" class="form-control @error('smtp_port') is-invalid @enderror" id="smtp_port" name="smtp_port" value="{{ old('smtp_port', 587) }}" required>
+                                <input type="number" class="form-control @error('smtp_port') is-invalid @enderror" id="smtp_port" name="smtp_port" value="{{ old('smtp_port', 465) }}" required>
                                 @error('smtp_port')
                                     <div class="invalid-feedback">{{ $message }}</div>
                                 @enderror
