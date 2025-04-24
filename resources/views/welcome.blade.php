@@ -6,7 +6,7 @@
 <div class="container py-5">
     <div class="row align-items-center justify-content-center">
         <div class="col-md-6 order-md-2">
-            <img src="/api/placeholder/600/400" alt="Email Client" class="img-fluid rounded shadow-lg">
+        
         </div>
         <div class="col-md-6 order-md-1">
             <div class="pe-md-5">

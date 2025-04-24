@@ -36,6 +36,12 @@
                         <label for="password_confirmation" class="form-label">Confirm Password</label>
                         <input type="password" class="form-control" id="password_confirmation" name="password_confirmation" required>
                     </div>
+                  
+                    <div style="display: none;">
+                        <label for="company">Company</label>
+                        <input type="text" name="company" id="company" tabindex="-1" autocomplete="off">
+                    </div>
+
                     <button type="submit" class="btn btn-primary">Register</button>
                 </form>
             </div>
@@ -46,3 +52,4 @@
     </div>
 </div>
 @endsection
+
