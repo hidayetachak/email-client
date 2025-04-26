@@ -23,72 +23,68 @@
         .email-preview:hover {
             background-color: #f1f1f1;
         }
+        .navbar-search {
+            max-width: 400px;
+        }
+        .list-group-item-action.active {
+            background-color: #e9ecef;
+            border-color: #e9ecef;
+            color: #000;
+        }
+        .content-area {
+            padding: 0;
+        }
     </style>
     @yield('styles')
 </head>
 <body>
-    <nav class="navbar navbar-expand-lg navbar-dark bg-primary">
-        <div class="container">
+    <!-- Navbar -->
+    <nav class="navbar navbar-light bg-white shadow-sm">
+        <div class="container-fluid">
             <a class="navbar-brand" href="{{ url('/') }}">Email Client</a>
-            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
-                <span class="navbar-toggler-icon"></span>
-            </button>
-            <div class="collapse navbar-collapse" id="navbarNav">
-                <ul class="navbar-nav ms-auto">
-                    @guest
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ route('login') }}">Login</a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link" href="{{ route('register') }}">Register</a>
-                        </li>
-                    @else
-                        
-                        <li class="nav-item dropdown">
-                            <a class="nav-link dropdown-toggle" href="#" id="navbarDropdown" role="button" data-bs-toggle="dropdown">
-                                {{ Auth::user()->name }}
+            
+            <div class="d-flex align-items-center">
+                <button class="btn btn-outline-secondary me-2" type="button">
+                    <i class="fas fa-ellipsis-v"></i>
+                </button>
+                <div class="dropdown">
+                    <a class="btn btn-outline-secondary dropdown-toggle" href="#" role="button" id="navbarDropdown" data-bs-toggle="dropdown">
+                        <i class="fas fa-user-circle"></i>
+                    </a>
+                    <ul class="dropdown-menu dropdown-menu-end">
+                        <li>
+                            <a class="dropdown-item" href="{{ route('email-accounts.index') }}">
+                                <i class="fas fa-cog"></i> Email Accounts
                             </a>
-                            <ul class="dropdown-menu dropdown-menu-end">
-                                <li>
-                                    <a class="dropdown-item" href="{{ route('email-accounts.index') }}">
-                                        <i class="fas fa-cog"></i> Email Accounts
-                                    </a>
-                                </li>
-                                <li><hr class="dropdown-divider"></li>
-                                <li>
-                                    <form method="POST" action="{{ route('logout') }}">
-                                        @csrf
-                                        <button type="submit" class="dropdown-item">
-                                            <i class="fas fa-sign-out-alt"></i> Logout
-                                        </button>
-                                    </form>
-                                </li>
-                            </ul>
                         </li>
-                    @endguest
-                </ul>
+                        <li><hr class="dropdown-divider"></li>
+                        <li>
+                            <form method="POST" action="{{ route('logout') }}">
+                                @csrf
+                                <button type="submit" class="dropdown-item">
+                                    <i class="fas fa-sign-out-alt"></i> Logout
+                                </button>
+                            </form>
+                        </li>
+                    </ul>
+                </div>
             </div>
         </div>
     </nav>
 
-    <div class="container-fluid pt-4">
+    <div class="container-fluid">
         <div class="row">
             @auth
                 @if(Auth::user()->emailAccounts()->exists())
                     <div class="col-md-3 col-lg-2 sidebar p-3">
-                        <div class="d-flex justify-content-between align-items-center mb-3">
-                            <h5>Folders</h5>
-                            <a href="{{ route('emails.fetch') }}" class="btn btn-sm btn-outline-primary">
-                                <i class="fas fa-sync-alt"></i> Refresh
-                            </a>
-                        </div>
-                        <div class="list-group">
-                            <a href="{{ route('dashboard') }}" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center {{ request()->routeIs('dashboard') ? 'active' : '' }}">
-                                <div>
-                                    <i class="fas fa-home me-2"></i> Dashboard
-                                </div>
-                            </a>
-                            <a href="{{ route('emails.index', ['folder' => 'inbox']) }}" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center {{ request()->routeIs('emails.index') && (request()->query('folder') == 'inbox' || !request()->query('folder')) ? 'active' : '' }}">
+                        <!-- Compose Button -->
+                        <a href="{{ route('emails.compose') }}" class="btn btn-primary w-100 mb-3">
+                            <i class="fas fa-pen me-2"></i> Compose
+                        </a>
+
+                        <!-- Folders -->
+                        <div class="list-group mb-3">
+                            <a href="{{ route('emails.index', ['folder' => 'inbox']) }}" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center {{ request()->query('folder') == 'inbox' || !request()->query('folder') ? 'active' : '' }}">
                                 <div>
                                     <i class="fas fa-inbox me-2"></i> Inbox
                                 </div>
@@ -96,19 +92,36 @@
                                     <span class="badge bg-primary rounded-pill">{{ $unreadCount }}</span>
                                 @endif
                             </a>
-                            <a href="{{ route('emails.index', ['folder' => 'sent']) }}" class="list-group-item list-group-item-action {{ request()->routeIs('emails.index') && request()->query('folder') == 'sent' ? 'active' : '' }}">
+                            <a href="{{ route('emails.index', ['folder' => 'starred']) }}" class="list-group-item list-group-item-action {{ request()->query('folder') == 'starred' ? 'active' : '' }}">
+                                <i class="fas fa-star me-2"></i> Starred
+                            </a>
+                            <a href="{{ route('emails.index', ['folder' => 'snoozed']) }}" class="list-group-item list-group-item-action {{ request()->query('folder') == 'snoozed' ? 'active' : '' }}">
+                                <i class="fas fa-clock me-2"></i> Snoozed
+                            </a>
+                            <a href="{{ route('emails.index', ['folder' => 'sent']) }}" class="list-group-item list-group-item-action {{ request()->query('folder') == 'sent' ? 'active' : '' }}">
                                 <i class="fas fa-paper-plane me-2"></i> Sent
                             </a>
-                            <a href="{{ route('emails.index', ['folder' => 'drafts']) }}" class="list-group-item list-group-item-action {{ request()->routeIs('emails.index') && request()->query('folder') == 'drafts' ? 'active' : '' }}">
+                            <a href="{{ route('emails.index', ['folder' => 'drafts']) }}" class="list-group-item list-group-item-action {{ request()->query('folder') == 'drafts' ? 'active' : '' }}">
                                 <i class="fas fa-file me-2"></i> Drafts
                             </a>
-                            <a href="{{ route('emails.index', ['folder' => 'trash']) }}" class="list-group-item list-group-item-action {{ request()->routeIs('emails.index') && request()->query('folder') == 'trash' ? 'active' : '' }}">
-                                <i class="fas fa-trash me-2"></i> Trash
+                        </div>
+
+                        <!-- Labels Section -->
+                        <h6>LABELS</h6>
+                        <div class="list-group">
+                            <a href="{{ route('emails.index', ['folder' => 'inbox', 'label' => 'important']) }}" class="list-group-item list-group-item-action d-flex align-items-center">
+                                <i class="fas fa-star me-2 text-warning"></i> Important
+                            </a>
+                            <a href="{{ route('emails.index', ['folder' => 'inbox', 'label' => 'personal']) }}" class="list-group-item list-group-item-action d-flex align-items-center">
+                                <i class="fas fa-user me-2 text-primary"></i> Personal
+                            </a>
+                            <a href="{{ route('emails.index', ['folder' => 'inbox', 'label' => 'work']) }}" class="list-group-item list-group-item-action d-flex align-items-center">
+                                <i class="fas fa-briefcase me-2 text-success"></i> Work
                             </a>
                         </div>
                     </div>
                 @endif
-                <div class="{{ Auth::user()->emailAccounts()->exists() ? 'col-md-9 col-lg-10' : 'col-12' }}">
+                <div class="{{ Auth::user()->emailAccounts()->exists() ? 'col-md-9 col-lg-10' : 'col-12' }} content-area">
                     @if (session('success'))
                         <div class="alert alert-success alert-dismissible fade show">
                             {{ session('success') }}
@@ -133,7 +146,7 @@
                     @yield('content')
                 </div>
             @else
-                <div class="col-12">
+                <div class="col-12 content-area">
                     @yield('content')
                 </div>
             @endauth

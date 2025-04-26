@@ -39,4 +39,9 @@ Route::middleware('auth')->group(function () {
     Route::get('/emails/{email}/reply', [EmailController::class, 'reply'])->name('emails.reply');
     Route::get('/emails/{email}/forward', [EmailController::class, 'forward'])->name('emails.forward');
     Route::delete('/emails/{email}', [EmailController::class, 'destroy'])->name('emails.destroy');
+
+    Route::post('/emails/{email}/star', [EmailController::class, 'toggleStar'])->name('emails.star');
+    Route::post('/emails/{email}/snooze', [EmailController::class, 'snooze'])->name('emails.snooze');
+    Route::post('/emails/{email}/label', [EmailController::class, 'toggleLabel'])->name('emails.label');
+    Route::post('/emails/draft', [EmailController::class, 'saveDraft'])->name('emails.draft');
 });

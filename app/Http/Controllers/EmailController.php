@@ -73,26 +73,70 @@ class EmailController extends Controller
     }
 }
 
-    public function index(Request $request)
-    {
-        $emailAccount = $this->getActiveEmailAccount();
-        
-        if (!$emailAccount) {
-            return redirect()->route('email-accounts.create')
-                ->with('warning', 'Please add an email account first.');
-        }
-        
-        $folder = $request->query('folder', 'inbox');
-        
-        // Fetch emails from the database
-        $emails = $emailAccount->emails()
-            ->where('folder', $folder)
-            ->orderBy('sent_at', 'desc')
-            ->paginate(20);
-            
-        return view('emails.index', compact('emails', 'folder', 'emailAccount'));
+public function index(Request $request)
+{
+    $emailAccount = $this->getActiveEmailAccount();
+
+    if (!$emailAccount) {
+        return redirect()->route('email-accounts.create')
+            ->with('warning', 'Please add an email account first.');
     }
-    public function fetchEmails(Request $request)
+
+    $folder = $request->query('folder', 'inbox');
+    $label = $request->query('label');
+    $search = $request->query('search');
+
+    Log::info('Active email account', [
+        'email_account_id' => $emailAccount->id,
+        'email' => $emailAccount->email
+    ]);
+
+    $query = $emailAccount->emails();
+
+    // Apply folder or special filters
+    if ($folder === 'starred') {
+        $query->where('starred', true);
+    } elseif ($folder === 'snoozed') {
+        $query->where('snoozed_until', '>', now());
+    } else {
+        $query->where('folder', $folder);
+    }
+
+    // Apply label filter
+    if ($label) {
+        $query->whereJsonContains('labels', $label);
+    }
+
+    // Apply search filter
+    if ($search) {
+        $query->where(function ($q) use ($search) {
+            $q->where('subject', 'like', '%' . $search . '%')
+              ->orWhere('from', 'like', '%' . $search . '%')
+              ->orWhere('to', 'like', '%' . $search . '%')
+              ->orWhere('body', 'like', '%' . $search . '%');
+        });
+    }
+
+    $emails = $query->orderBy('sent_at', 'desc')->paginate(20);
+
+    // No need to decode labels, as the accessor handles it
+    // Removed: $emails->getCollection()->transform(...);
+
+    Log::info('Email query executed', [
+        'folder' => $folder,
+        'search' => $search,
+        'email_count' => $emails->total(),
+        'email_ids' => $emails->pluck('id')->toArray(),
+        'query_params' => $request->query()
+    ]);
+
+    $unreadCount = $emailAccount->emails()->where('is_read', false)->where('folder', 'inbox')->count();
+
+    return view('emails.index', compact('emails', 'folder', 'emailAccount', 'unreadCount'));
+}
+
+
+public function fetchEmails(Request $request)
 {
     $emailAccount = $this->getActiveEmailAccount();
 
@@ -132,7 +176,6 @@ class EmailController extends Controller
             return redirect()->route('emails.index')
                 ->with('error', 'Failed to connect to email server');
         }
-        Log::info('Successfully connected to IMAP server');
 
         Log::info('Attempting to select folder:', ['folder' => $imapFolder]);
         $mailbox = $client->getFolder($imapFolder);
@@ -142,7 +185,6 @@ class EmailController extends Controller
             return redirect()->route('emails.index')
                 ->with('error', 'Folder not found: ' . $imapFolder);
         }
-        Log::info('Successfully selected folder:', ['folder' => $imapFolder]);
 
         Log::info('Fetching messages...');
         $messages = $mailbox->query()
@@ -181,6 +223,8 @@ class EmailController extends Controller
                     'sent_at' => $message->getDate() ?? now(),
                     'is_read' => $message->hasFlag('seen'),
                     'folder' => $folder,
+                    'starred' => $message->hasFlag('flagged'), // Sync starred status
+                    'labels' => json_encode([]), // Initialize empty labels
                 ]);
 
                 $emailAccount->emails()->save($email);
@@ -208,55 +252,251 @@ class EmailController extends Controller
 }
                 
     
-    // public function show(Email $email)
-    // {
-    //     $this->authorize('view', $email);
-        
-    //     if (!$email->is_read) {
-    //         $email->update(['is_read' => true]);
-    //     }
-        
-    //     return view('emails.show', compact('email'));
-    // }
-    public function show(Email $email)
+    
+//     public function show(Email $email)
+// {
+//     $this->authorize('view', $email);
+
+//     if (!$email->is_read) {
+//         $email->update(['is_read' => true]);
+//     }
+
+//     $body = strip_tags($email->body);
+
+//     $from = $subject = $messageBody = null;
+
+//     // Extract only email from "From:" line
+//     if (preg_match('/From:.*?([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/', $body, $matches)) {
+//         $from = trim($matches[1]);
+//     }
+
+//     if (preg_match('/Subject:\s*(.*?)\s*Message Body:/s', $body, $matches)) {
+//         $subject = trim($matches[1]);
+//     }
+
+//     if (preg_match('/Message Body:\s*(.*?)\s*--/s', $body, $matches)) {
+//         $messageBody = trim($matches[1]);
+//     }
+
+//     return view('emails.show', compact('email', 'from', 'subject', 'messageBody'));
+// }
+public function show(Email $email)
 {
     $this->authorize('view', $email);
 
     if (!$email->is_read) {
         $email->update(['is_read' => true]);
+        $this->markAsReadOnServer($email);
     }
 
-    $body = strip_tags($email->body);
+   
 
-    $from = $subject = $messageBody = null;
-
-    // Extract only email from "From:" line
-    if (preg_match('/From:.*?([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/', $body, $matches)) {
-        $from = trim($matches[1]);
-    }
-
-    if (preg_match('/Subject:\s*(.*?)\s*Message Body:/s', $body, $matches)) {
-        $subject = trim($matches[1]);
-    }
-
-    if (preg_match('/Message Body:\s*(.*?)\s*--/s', $body, $matches)) {
-        $messageBody = trim($matches[1]);
-    }
-
-    return view('emails.show', compact('email', 'from', 'subject', 'messageBody'));
+    return view('emails.show', compact('email'));
 }
 
+    private function markAsReadOnServer(Email $email)
+{
+    $emailAccount = $email->emailAccount;
+    try {
+        $client = Client::make([
+            'host' => $emailAccount->imap_server,
+            'port' => $emailAccount->imap_port,
+            'encryption' => 'ssl',
+            'validate_cert' => true,
+            'username' => $emailAccount->email,
+            'password' => $emailAccount->password,
+            'protocol' => 'imap',
+            'timeout' => 30,
+        ]);
+
+        $client->connect();
+        $folder = $client->getFolder($email->folder === 'inbox' ? 'INBOX' : strtoupper($email->folder));
+        if (!$folder) {
+            Log::warning('IMAP folder not found', [
+                'email_id' => $email->id,
+                'folder' => $email->folder
+            ]);
+            return;
+        }
+
+        // Fetch messages with the given message_id
+        $messages = $folder->query()->whereMessageId($email->message_id)->get();
+        $message = $messages->first();
+
+        if ($message) {
+            $message->setFlag('seen');
+            Log::info('IMAP message marked as read', [
+                'email_id' => $email->id,
+                'message_id' => $email->message_id
+            ]);
+        } else {
+            Log::warning('IMAP message not found', [
+                'email_id' => $email->id,
+                'message_id' => $email->message_id
+            ]);
+        }
+
+        $client->disconnect();
+    } catch (\Exception $e) {
+        Log::error('Failed to mark email as read on server:', [
+            'email_id' => $email->id,
+            'error' => $e->getMessage(),
+            'trace' => $e->getTraceAsString()
+        ]);
+    }
+}
+
+    public function toggleStar(Email $email, Request $request)
+{
+    $this->authorize('update', $email);
+
+    try {
+        $newStarredStatus = !$email->starred;
+        $email->update(['starred' => $newStarredStatus]);
+        Log::info('Starred status updated', [
+            'email_id' => $email->id,
+            'starred' => $newStarredStatus
+        ]);
+
+        // Sync with IMAP server
+        $emailAccount = $email->emailAccount;
+        $client = Client::make([
+            'host' => $emailAccount->imap_server,
+            'port' => $emailAccount->imap_port,
+            'encryption' => 'ssl',
+            'validate_cert' => true,
+            'username' => $emailAccount->email,
+            'password' => $emailAccount->password,
+            'protocol' => 'imap',
+            'timeout' => 30,
+        ]);
+
+        $client->connect();
+        $folder = $client->getFolder($email->folder === 'inbox' ? 'INBOX' : strtoupper($email->folder));
+        if (!$folder) {
+            Log::warning('IMAP folder not found', [
+                'email_id' => $email->id,
+                'folder' => $email->folder
+            ]);
+            $client->disconnect();
+            return response()->json(['success' => true, 'starred' => $newStarredStatus]);
+        }
+
+        // Fetch messages with the given message_id
+        $messages = $folder->query()->whereMessageId($email->message_id)->get();
+        $message = $messages->first();
+
+        if ($message) {
+            if ($newStarredStatus) {
+                $message->setFlag('flagged');
+            } else {
+                $message->removeFlag('flagged');
+            }
+            Log::info('IMAP flag updated', [
+                'email_id' => $email->id,
+                'flagged' => $newStarredStatus
+            ]);
+        } else {
+            Log::warning('IMAP message not found', [
+                'email_id' => $email->id,
+                'message_id' => $email->message_id
+            ]);
+        }
+
+        $client->disconnect();
+        return response()->json(['success' => true, 'starred' => $newStarredStatus]);
+    } catch (\Exception $e) {
+        Log::error('Failed to toggle star:', [
+            'email_id' => $email->id,
+            'error' => $e->getMessage(),
+            'trace' => $e->getTraceAsString()
+        ]);
+        return response()->json(['success' => false, 'error' => 'Failed to toggle star'], 500);
+    }
+}
+    public function snooze(Email $email, Request $request)
+    {
+        $this->authorize('update', $email);
+
+        $request->validate([
+            'snooze_until' => 'required|date|after:now',
+        ]);
+
+        try {
+            $email->update(['snoozed_until' => $request->snooze_until]);
+
+            return response()->json(['success' => true]);
+        } catch (\Exception $e) {
+            Log::error('Failed to snooze email:', ['error' => $e->getMessage()]);
+            return response()->json(['success' => false, 'error' => 'Failed to snooze email'], 500);
+        }
+    }
+
+    public function toggleLabel(Email $email, Request $request)
+    {
+        $this->authorize('update', $email);
+
+        $request->validate([
+            'label' => 'required|in:important,personal,work',
+        ]);
+
+        try {
+            $labels = $email->labels ?? [];
+            $label = $request->label;
+
+            if (in_array($label, $labels)) {
+                $labels = array_diff($labels, [$label]);
+            } else {
+                $labels[] = $label;
+            }
+
+            $email->update(['labels' => array_values($labels)]);
+
+            return response()->json(['success' => true, 'labels' => $email->labels]);
+        } catch (\Exception $e) {
+            Log::error('Failed to toggle label:', ['error' => $e->getMessage()]);
+            return response()->json(['success' => false, 'error' => 'Failed to toggle label'], 500);
+        }
+    }
     
-    public function compose()
+    public function compose(Request $request)
     {
         $emailAccount = $this->getActiveEmailAccount();
-        
+    
         if (!$emailAccount) {
             return redirect()->route('email-accounts.create')
                 ->with('warning', 'Please add an email account first.');
         }
-        
-        return view('emails.compose', compact('emailAccount'));
+    
+        $draft = null;
+        $to = '';
+        $subject = '';
+        $body = '';
+    
+        // Check if editing a draft
+        if ($request->has('draft_id')) {
+            $draft = $emailAccount->emails()->where('id', $request->draft_id)->where('folder', 'drafts')->first();
+            if (!$draft) {
+                return redirect()->route('emails.compose')->with('error', 'Draft not found.');
+            }
+            // Populate fields from draft
+            $to = $draft->to ? (json_decode($draft->to)[0] ?? '') : '';
+            $subject = $draft->subject ?? '';
+            $body = $draft->body ?? '';
+        }
+    
+        // Override with reply/forward data if present
+        if ($request->has('to')) {
+            $to = $request->input('to');
+        }
+        if ($request->has('subject')) {
+            $subject = $request->input('subject');
+        }
+        if ($request->has('body')) {
+            $body = $request->input('body');
+        }
+    
+        return view('emails.compose', compact('emailAccount', 'draft', 'to', 'subject', 'body'));
     }
 
     public function send(Request $request)
@@ -265,40 +505,35 @@ class EmailController extends Controller
             'to' => 'required|email',
             'subject' => 'required',
             'body' => 'required',
-            'attachments.*' => 'nullable|file|max:10240', // 10MB max for each file
+            'attachments.*' => 'nullable|file|max:10240',
+            'draft_id' => 'nullable|exists:emails,id',
         ]);
-        
+    
         $emailAccount = $this->getActiveEmailAccount();
-        
+    
         if (!$emailAccount) {
             return redirect()->route('email-accounts.create')
                 ->with('warning', 'Please add an email account first.');
         }
-        
+    
         try {
-            // Create new email
             $email = new SymfonyEmail();
             $email
                 ->from(new Address($emailAccount->email))
                 ->to(new Address($request->to))
                 ->subject($request->subject)
                 ->html($request->body);
-            
-            // Add attachments if any
+    
             if ($request->hasFile('attachments')) {
                 foreach ($request->file('attachments') as $file) {
                     $email->addPart(new DataPart(new File($file->getPathname()), $file->getClientOriginalName(), $file->getMimeType()));
                 }
             }
-            
-            // Setup transport
+    
             $transport = Transport::fromDsn("smtp://" . urlencode($emailAccount->email) . ":" . urlencode($emailAccount->password) . "@" . $emailAccount->smtp_server . ":" . $emailAccount->smtp_port);
-            
-            // Create mailer and send email
             $mailer = new Mailer($transport);
             $mailer->send($email);
-            
-            // Save to sent folder in database
+    
             $sentEmail = new Email([
                 'subject' => $request->subject,
                 'from' => $emailAccount->email,
@@ -309,9 +544,14 @@ class EmailController extends Controller
                 'is_read' => true,
                 'folder' => 'sent',
             ]);
-            
+    
             $emailAccount->emails()->save($sentEmail);
-            
+    
+            // Delete draft if it exists
+            if ($request->draft_id) {
+                $emailAccount->emails()->where('id', $request->draft_id)->where('folder', 'drafts')->delete();
+            }
+    
             return redirect()->route('emails.index', ['folder' => 'sent'])
                 ->with('success', 'Email sent successfully.');
         } catch (\Exception $e) {
@@ -353,4 +593,46 @@ class EmailController extends Controller
         return redirect()->route('emails.index')
             ->with('success', 'Email moved to trash.');
     }
+    public function saveDraft(Request $request)
+{
+    $emailAccount = $this->getActiveEmailAccount();
+
+    if (!$emailAccount) {
+        return response()->json(['success' => false, 'error' => 'No email account found'], 400);
+    }
+
+    $request->validate([
+        'to' => 'required|email',
+        'subject' => 'nullable|string|max:255',
+        'body' => 'nullable|string',
+        'draft_id' => 'nullable|integer|exists:emails,id',
+    ]);
+
+    try {
+        $data = [
+            'to' => json_encode([$request->to]), // Ensure array is JSON-encoded
+            'subject' => $request->subject,
+            'body' => $request->body,
+            'folder' => 'drafts',
+            'labels' => json_encode($request->input('labels', [])), // Ensure labels is an array and JSON-encoded
+            'email_account_id' => $emailAccount->id,
+            'is_read' => true,
+            'sent_at' => now(),
+        ];
+
+        if ($request->draft_id) {
+            // Update existing draft
+            $email = $emailAccount->emails()->where('id', $request->draft_id)->where('folder', 'drafts')->firstOrFail();
+            $email->update($data);
+        } else {
+            // Create new draft
+            $email = $emailAccount->emails()->create($data);
+        }
+
+        return response()->json(['success' => true, 'draft_id' => $email->id]);
+    } catch (\Exception $e) {
+        Log::error('Failed to save draft:', ['error' => $e->getMessage()]);
+        return response()->json(['success' => false, 'error' => 'Failed to save draft'], 500);
+    }
+}
 }
