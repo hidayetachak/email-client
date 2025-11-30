@@ -85,6 +85,8 @@ public function index(Request $request)
     $folder = $request->query('folder', 'inbox');
     $label = $request->query('label');
     $search = $request->query('search');
+    $page = $request->query('page', 1); // For infinite scroll
+    $perPage = 20000; // Number of emails per load
 
     Log::info('Active email account', [
         'email_account_id' => $emailAccount->id,
@@ -117,23 +119,27 @@ public function index(Request $request)
         });
     }
 
-    $emails = $query->orderBy('sent_at', 'desc')->paginate(20);
-
-    // No need to decode labels, as the accessor handles it
-    // Removed: $emails->getCollection()->transform(...);
-
-    Log::info('Email query executed', [
-        'folder' => $folder,
-        'search' => $search,
-        'email_count' => $emails->total(),
-        'email_ids' => $emails->pluck('id')->toArray(),
-        'query_params' => $request->query()
-    ]);
+    // Calculate offset for infinite scroll
+    $offset = ($page - 1) * $perPage;
+    $emails = $query->orderBy('sent_at', 'desc')
+                   ->skip($offset)
+                   ->take($perPage)
+                   ->get();
 
     $unreadCount = $emailAccount->emails()->where('is_read', false)->where('folder', 'inbox')->count();
 
+    // If it's an AJAX request, return JSON
+    if ($request->ajax()) {
+        return response()->json([
+            'emails' => $emails,
+            'next_page' => $emails->count() === $perPage ? $page + 1 : null,
+        ]);
+    }
+
+    // Initial page load
     return view('emails.index', compact('emails', 'folder', 'emailAccount', 'unreadCount'));
 }
+
 
 
 public function fetchEmails(Request $request)
@@ -141,11 +147,11 @@ public function fetchEmails(Request $request)
     $emailAccount = $this->getActiveEmailAccount();
 
     if (!$emailAccount) {
-        return redirect()->route('email-accounts.create')
-            ->with('warning', 'Please add an email account first.');
+        return $this->handleNoEmailAccount($request);
     }
 
     $folder = strtolower($request->query('folder', 'inbox'));
+    $limit = (int) $request->query('limit', 50);
 
     // Map application folder names to IMAP folder names
     $folderMap = [
@@ -153,10 +159,10 @@ public function fetchEmails(Request $request)
         'sent' => $this->getSentFolderName($emailAccount),
         'trash' => 'Trash',
     ];
-
     $imapFolder = $folderMap[$folder] ?? strtoupper($folder);
 
     try {
+        // Configure IMAP client
         $client = Client::make([
             'host' => $emailAccount->imap_server,
             'port' => $emailAccount->imap_port,
@@ -165,93 +171,209 @@ public function fetchEmails(Request $request)
             'username' => $emailAccount->email,
             'password' => $emailAccount->password,
             'protocol' => 'imap',
-            'timeout' => 30,
+            'timeout' => 15,
         ]);
 
-        Log::info('Connecting to IMAP server...');
         $client->connect();
 
         if (!$client->isConnected()) {
-            Log::error('Connection failed for account ID: ' . $emailAccount->id);
-            return redirect()->route('emails.index')
-                ->with('error', 'Failed to connect to email server');
+            Log::error('IMAP connection failed', ['account_id' => $emailAccount->id]);
+            return $this->handleConnectionFailure($request);
         }
 
-        Log::info('Attempting to select folder:', ['folder' => $imapFolder]);
+        // Verify folder exists
+        $folders = $client->getFolders();
+        $folderNames = array_map(function ($folder) {
+            return $folder->name;
+        }, $folders->all()); // Convert FolderCollection to array
+
+        if (!in_array($imapFolder, $folderNames)) {
+            Log::error('Folder not found', ['folder' => $imapFolder, 'account_id' => $emailAccount->id]);
+            return $this->handleFolderNotFound($request, $imapFolder);
+        }
+
         $mailbox = $client->getFolder($imapFolder);
 
-        if (!$mailbox) {
-            Log::error('Folder not found:', ['folder' => $imapFolder]);
-            return redirect()->route('emails.index')
-                ->with('error', 'Folder not found: ' . $imapFolder);
-        }
+        // Refresh mailbox state
+        $client->noop();
 
-        Log::info('Fetching messages...');
+        // Fetch recent emails
+        $yesterday = now()->subDay()->format('d-M-Y');
         $messages = $mailbox->query()
-            ->all()
+            ->since($yesterday)
             ->setFetchOrder('desc')
-            ->limit(20)
+            ->limit($limit)
             ->get();
 
         $messageCount = $messages->count();
-        Log::info('Message count:', ['folder' => $imapFolder, 'count' => $messageCount]);
 
         if ($messageCount === 0) {
-            Log::info('No messages found in folder:', ['folder' => $imapFolder]);
-            return redirect()->route('emails.index', ['folder' => $folder])
-                ->with('info', 'No emails found in ' . $imapFolder);
+            return $this->handleNoEmails($request, $folder);
         }
 
-        $processedCount = 0;
-        Log::info('Processing messages...');
+        // Process messages
+        $emailsData = [];
+        $newEmails = [];
+        $messageIds = [];
+
         foreach ($messages as $message) {
-            $exists = $emailAccount->emails()
-                ->where('message_id', $message->getMessageId())
-                ->exists();
+            $messageIds[] = $message->getMessageId();
+        }
 
-            if (!$exists) {
-                $processedCount++;
-                $email = new Email([
-                    'message_id' => $message->getMessageId(),
-                    'subject' => $message->getSubject() ?? '(No Subject)',
-                    'from' => $message->getFrom()[0]->mail ?? '',
-                    'to' => json_encode($message->getTo() ?? []),
-                    'cc' => json_encode($message->getCc() ?? []),
-                    'bcc' => json_encode($message->getBcc() ?? []),
-                    'body' => $message->getHTMLBody() ?: $message->getTextBody() ?: '',
-                    'has_attachments' => count($message->getAttachments()) > 0,
-                    'sent_at' => $message->getDate() ?? now(),
-                    'is_read' => $message->hasFlag('seen'),
-                    'folder' => $folder,
-                    'starred' => $message->hasFlag('flagged'), // Sync starred status
-                    'labels' => json_encode([]), // Initialize empty labels
+        // Check existing emails in database
+        $existingEmails = $emailAccount->emails()
+            ->whereIn('message_id', $messageIds)
+            ->where('folder', $folder)
+            ->get()
+            ->keyBy('message_id');
+
+        // Process each message
+        foreach ($messages as $message) {
+            $messageId = $message->getMessageId();
+
+            try {
+                if (!isset($existingEmails[$messageId])) {
+                    $email = new Email([
+                        'message_id' => $messageId,
+                        'uid' => $message->getUid(),
+                        'subject' => $message->getSubject() ?? '(No Subject)',
+                        'from' => $message->getFrom()[0]->mail ?? '',
+                        'to' => json_encode($message->getTo() ?? []),
+                        'cc' => json_encode($message->getCc() ?? []),
+                        'bcc' => json_encode($message->getBcc() ?? []),
+                        'body' => $message->getHTMLBody() ?: $message->getTextBody() ?: '',
+                        'has_attachments' => count($message->getAttachments()) > 0,
+                        'sent_at' => $message->getDate() ?? now(),
+                        'is_read' => $message->hasFlag('seen'),
+                        'folder' => $folder,
+                        'starred' => $message->hasFlag('flagged'),
+                        'labels' => json_encode([]),
+                    ]);
+
+                    $emailAccount->emails()->save($email);
+                    $newEmails[] = $email;
+                    $emailsData[] = $email->toArray();
+                } else {
+                    $existingEmail = $existingEmails[$messageId];
+                    $existingEmail->is_read = $message->hasFlag('seen');
+                    $existingEmail->starred = $message->hasFlag('flagged');
+                    $existingEmail->save();
+                    $emailsData[] = $existingEmail->toArray();
+                }
+            } catch (\Exception $e) {
+                Log::error('Error processing email', [
+                    'message_id' => $messageId,
+                    'error' => $e->getMessage(),
                 ]);
-
-                $emailAccount->emails()->save($email);
+                continue;
             }
         }
-        Log::info('Processed new emails:', ['count' => $processedCount]);
+
+        // Log the most recent email's date
+        if (!empty($emailsData)) {
+            $latestEmail = $emailsData[0];
+            Log::info('Latest email fetched', [
+                'sent_at' => $latestEmail['sent_at'],
+                'subject' => $latestEmail['subject'],
+            ]);
+        }
+
+        $processedCount = count($newEmails);
+        $totalCount = count($emailsData);
+
+        $message = $processedCount > 0
+            ? "Found {$processedCount} new emails"
+            : ($totalCount > 0 ? "Refreshed {$totalCount} emails" : "No emails found");
+
+        if ($request->ajax()) {
+            return response()->json([
+                'success' => true,
+                'message' => $message,
+                'emails' => $emailsData,
+                'newCount' => $processedCount,
+                'totalCount' => $totalCount,
+            ]);
+        }
 
         return redirect()->route('emails.index', ['folder' => $folder])
-            ->with('success', 'Emails fetched successfully.');
+            ->with('success', $message);
 
     } catch (\Exception $e) {
-        Log::error('Email fetch failed:', [
+        Log::error('Email fetch failed', [
             'error' => $e->getMessage(),
             'trace' => $e->getTraceAsString(),
-            'account' => $emailAccount->id ?? null,
+            'account_id' => $emailAccount->id ?? null,
         ]);
+
+        if ($request->ajax()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to fetch emails: ' . $e->getMessage(),
+            ]);
+        }
+
         return redirect()->route('emails.index')
             ->with('error', 'Failed to fetch emails: ' . $e->getMessage());
     } finally {
         if (isset($client) && $client->isConnected()) {
             $client->disconnect();
-            Log::info('Disconnected from IMAP server');
         }
     }
 }
-                
-    
+
+// Helper methods (unchanged)
+private function handleNoEmailAccount(Request $request)
+{
+    $message = 'Please add an email account first.';
+    if ($request->ajax()) {
+        return response()->json([
+            'success' => false,
+            'message' => $message,
+        ]);
+    }
+    return redirect()->route('email-accounts.create')
+        ->with('warning', $message);
+}
+
+private function handleConnectionFailure(Request $request)
+{
+    $message = 'Failed to connect to email server';
+    if ($request->ajax()) {
+        return response()->json([
+            'success' => false,
+            'message' => $message,
+        ]);
+    }
+    return redirect()->route('emails.index')
+        ->with('error', $message);
+}
+
+private function handleFolderNotFound(Request $request, string $folder)
+{
+    $message = 'Folder not found: ' . $folder;
+    if ($request->ajax()) {
+        return response()->json([
+            'success' => false,
+            'message' => $message,
+        ]);
+    }
+    return redirect()->route('emails.index')
+        ->with('error', $message);
+}
+
+private function handleNoEmails(Request $request, string $folder)
+{
+    $message = 'No emails found in ' . $folder;
+    if ($request->ajax()) {
+        return response()->json([
+            'success' => true,
+            'message' => $message,
+            'emails' => [],
+        ]);
+    }
+    return redirect()->route('emails.index', ['folder' => $folder])
+        ->with('info', $message);
+}
     
 //     public function show(Email $email)
 // {
